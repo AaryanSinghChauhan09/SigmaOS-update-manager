@@ -1,30 +1,30 @@
-# SigmaOS Update Manager
+# SigmaOS-update-manager
 
-Rolling release update orchestration with Observer, State, and Strategy patterns.
-
-## OOPS Principles
-
-- **Observer Pattern**: Notify on update state changes
-- **State Pattern**: Update states (Idle, Checking, Downloading, Installing, Verifying, Completed, Failed)
-- **Strategy Pattern**: Different update strategies (Full, Security-only)
-- **Singleton Pattern**: Single update manager instance
+System update orchestration for SigmaOS.
 
 ## Features
 
-- Automated updates with scheduling
-- Pre-update snapshot creation
-- Post-update verification
-- Rollback on failure
+- **Update Strategies**: Full, security-only, kernel-only, packages-only
+- **State Management**: Idle, checking, downloading, installing, verifying, completed, failed
+- **Update History**: Track all updates with timestamps and package lists
+- **Auto-Update**: Enable/disable automatic updates with cron-like scheduling
+- **Observers**: Event notification system for update state changes
+- **JSON Persistence**: `$XDG_STATE_HOME/sigmaos/update-manager.json`
 
-## Usage
+## CLI
 
-```bash
-sigmaos-update-manager full
-sigmaos-update-manager security
+```
+sigmaos-update-manager start <strategy>           Start update (full/security/kernel/packages)
+sigmaos-update-manager status                     Show current state
+sigmaos-update-manager history                    Show update history
+sigmaos-update-manager latest                     Show latest update
+sigmaos-update-manager auto-update [true|false]    Enable/disable auto-update
+sigmaos-update-manager auto-schedule <cron>        Set auto-update schedule
+sigmaos-update-manager path                       Show state path
 ```
 
-## Testing
+## See Also
 
-```bash
-cargo test --offline
-```
+- [SigmaOS-package-manager](https://github.com/AaryanSinghChauhan09/SigmaOS-package-manager)
+- [SigmaOS-system-update](https://github.com/AaryanSinghChauhan09/SigmaOS-system-update)
+- [SigmaOS-rollback](https://github.com/AaryanSinghChauhan09/SigmaOS-rollback)

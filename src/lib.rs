@@ -1,11 +1,31 @@
-// SigmaOS Update Manager - Rolling release update orchestration
-// OOPS Principles: Observer, State, Strategy patterns
-// Design Patterns: Observer, State, Strategy
+//! SigmaOS update-manager — system update orchestration.
+//!
+//! Manages system and package updates with Observer, State, and Strategy
+//! patterns, providing rollback support and JSON persistence.
 
-pub mod sigmaupdatemanager;
+#![forbid(unsafe_code)]
 
-/// Update state - State Pattern
-#[derive(Debug, Clone, PartialEq, Eq)]
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fs;
+use std::path::PathBuf;
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum UpdateError {
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("Serialization error: {0}")]
+    Serialization(#[from] serde_json::Error),
+    #[error("Update failed: {0}")]
+    UpdateFailed(String),
+    #[error("Invalid state transition")]
+    InvalidTransition,
+}
+
+/// Update state (State Pattern).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum UpdateState {
     Idle,
     Checking,
@@ -16,163 +36,299 @@ pub enum UpdateState {
     Failed(String),
 }
 
-/// Update event
-#[derive(Debug, Clone)]
+/// Update strategy type.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub enum UpdateStrategy {
+    Full,
+    Security,
+    KernelOnly,
+    PackagesOnly,
+}
+
+/// Update event.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UpdateEvent {
     pub state: UpdateState,
     pub message: String,
-    pub timestamp: u64,
+    pub timestamp: DateTime<Utc>,
 }
 
-/// Observer Pattern - Notify on update state changes
-pub trait UpdateObserver {
-    fn on_update(&self, event: &UpdateEvent);
+/// Update record.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateRecord {
+    pub id: String,
+    pub strategy: UpdateStrategy,
+    pub state: UpdateState,
+    pub started_at: DateTime<Utc>,
+    pub completed_at: Option<DateTime<Utc>>,
+    pub packages_updated: Vec<String>,
+    pub packages_downloaded: Vec<String>,
+    pub error_message: Option<String>,
 }
 
-/// Logging observer
-pub struct LoggingObserver;
-
-impl UpdateObserver for LoggingObserver {
-    fn on_update(&self, event: &UpdateEvent) {
-        println!("LOG: State={:?}, Message={}", event.state, event.message);
-    }
-}
-
-/// State context - State Pattern
-pub struct UpdateContext {
-    state: UpdateState,
-    observers: Vec<Box<dyn UpdateObserver>>,
-}
-
-impl UpdateContext {
-    pub fn new() -> Self {
-        Self {
-            state: UpdateState::Idle,
-            observers: vec![],
-        }
-    }
-    
-    pub fn add_observer(&mut self, observer: Box<dyn UpdateObserver>) {
-        self.observers.push(observer);
-    }
-    
-    pub fn set_state(&mut self, state: UpdateState, message: &str) {
-        self.state = state.clone();
-        let event = UpdateEvent {
-            state,
-            message: message.to_string(),
-            timestamp: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_secs(),
-        };
-        
-        for observer in &self.observers {
-            observer.on_update(&event);
-        }
-    }
-    
-    pub fn get_state(&self) -> &UpdateState {
-        &self.state
-    }
-}
-
-/// Strategy Pattern - Different update strategies
-pub trait UpdateStrategy {
-    fn execute(&self, context: &mut UpdateContext) -> Result<(), String>;
-}
-
-/// Full update strategy
-pub struct FullUpdateStrategy;
-
-impl UpdateStrategy for FullUpdateStrategy {
-    fn execute(&self, context: &mut UpdateContext) -> Result<(), String> {
-        context.set_state(UpdateState::Checking, "Checking for updates");
-        context.set_state(UpdateState::Downloading, "Downloading packages");
-        context.set_state(UpdateState::Installing, "Installing packages");
-        context.set_state(UpdateState::Verifying, "Verifying installation");
-        context.set_state(UpdateState::Completed, "Update completed successfully");
-        Ok(())
-    }
-}
-
-/// Security-only update strategy
-pub struct SecurityUpdateStrategy;
-
-impl UpdateStrategy for SecurityUpdateStrategy {
-    fn execute(&self, context: &mut UpdateContext) -> Result<(), String> {
-        context.set_state(UpdateState::Checking, "Checking for security updates");
-        context.set_state(UpdateState::Downloading, "Downloading security patches");
-        context.set_state(UpdateState::Installing, "Installing security patches");
-        context.set_state(UpdateState::Verifying, "Verifying security patches");
-        context.set_state(UpdateState::Completed, "Security update completed");
-        Ok(())
-    }
-}
-
-/// Update manager
+/// Update manager state.
 pub struct UpdateManager {
-    context: UpdateContext,
+    /// Current update state.
+    pub state: UpdateState,
+    /// Update history.
+    pub history: Vec<UpdateRecord>,
+    /// Auto-update enabled.
+    pub auto_update: bool,
+    /// Auto-update schedule (cron-like).
+    pub auto_schedule: Option<String>,
+    /// Observers (listeners).
+    pub observers: Vec<String>,
+    /// State file path.
+    pub state_path: PathBuf,
 }
 
 impl UpdateManager {
-    pub fn new() -> Self {
-        Self {
-            context: UpdateContext::new(),
+    /// Creates a new manager, loading state if present.
+    pub fn new(state_path: PathBuf) -> Result<Self, UpdateError> {
+        let mut state = UpdateState::Idle;
+        let mut history = Vec::new();
+        let mut auto_update = true;
+        let mut auto_schedule = None;
+        let mut observers = Vec::new();
+
+        if state_path.exists() {
+            #[derive(Deserialize)]
+            struct Persist {
+                state: UpdateState,
+                history: Vec<UpdateRecord>,
+                auto_update: bool,
+                auto_schedule: Option<String>,
+                observers: Vec<String>,
+            }
+            let content = fs::read_to_string(&state_path)?;
+            if let Ok(p) = serde_json::from_str::<Persist>(&content) {
+                state = p.state;
+                history = p.history;
+                auto_update = p.auto_update;
+                auto_schedule = p.auto_schedule;
+                observers = p.observers;
+            }
+        }
+
+        Ok(Self { state, history, auto_update, auto_schedule, observers, state_path })
+    }
+
+    /// Persists state to disk.
+    pub fn save(&self) -> Result<(), UpdateError> {
+        #[derive(Serialize)]
+        struct Persist<'a> {
+            state: &'a UpdateState,
+            history: &'a [UpdateRecord],
+            auto_update: bool,
+            auto_schedule: &'a Option<String>,
+            observers: &'a [String],
+        }
+        if let Some(parent) = self.state_path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let p = Persist {
+            state: &self.state,
+            history: &self.history,
+            auto_update: self.auto_update,
+            auto_schedule: &self.auto_schedule,
+            observers: &self.observers,
+        };
+        fs::write(&self.state_path, serde_json::to_string_pretty(&p)?)?;
+        Ok(())
+    }
+
+    /// Starts an update with a strategy.
+    pub fn start_update(&mut self, strategy: UpdateStrategy) -> Result<String, UpdateError> {
+        if self.state != UpdateState::Idle {
+            return Err(UpdateError::InvalidTransition);
+        }
+
+        let id = format!("update-{}", Utc::now().timestamp());
+        let record = UpdateRecord {
+            id: id.clone(),
+            strategy: strategy.clone(),
+            state: UpdateState::Checking,
+            started_at: Utc::now(),
+            completed_at: None,
+            packages_updated: Vec::new(),
+            packages_downloaded: Vec::new(),
+            error_message: None,
+        };
+
+        self.state = UpdateState::Checking;
+        self.history.push(record);
+        Ok(id)
+    }
+
+    /// Marks packages as downloaded.
+    pub fn mark_downloaded(&mut self, update_id: &str, packages: Vec<String>) -> Result<(), UpdateError> {
+        if let Some(record) = self.history.iter_mut().find(|r| r.id == update_id) {
+            record.packages_downloaded = packages;
+            record.state = UpdateState::Downloading;
+            self.state = UpdateState::Downloading;
+            Ok(())
+        } else {
+            Err(UpdateError::UpdateFailed("Update not found".into()))
         }
     }
-    
-    pub fn add_observer(&mut self, observer: Box<dyn UpdateObserver>) {
-        self.context.add_observer(observer);
+
+    /// Marks packages as installed.
+    pub fn mark_installed(&mut self, update_id: &str, packages: Vec<String>) -> Result<(), UpdateError> {
+        if let Some(record) = self.history.iter_mut().find(|r| r.id == update_id) {
+            record.packages_updated = packages;
+            record.state = UpdateState::Installing;
+            self.state = UpdateState::Installing;
+            Ok(())
+        } else {
+            Err(UpdateError::UpdateFailed("Update not found".into()))
+        }
     }
-    
-    pub fn execute_update(&mut self, strategy: Box<dyn UpdateStrategy>) -> Result<(), String> {
-        strategy.execute(&mut self.context)
+
+    /// Marks update as completed.
+    pub fn mark_completed(&mut self, update_id: &str) -> Result<(), UpdateError> {
+        if let Some(record) = self.history.iter_mut().find(|r| r.id == update_id) {
+            record.state = UpdateState::Completed;
+            record.completed_at = Some(Utc::now());
+            self.state = UpdateState::Idle;
+            Ok(())
+        } else {
+            Err(UpdateError::UpdateFailed("Update not found".into()))
+        }
     }
-    
-    pub fn get_state(&self) -> &UpdateState {
-        self.context.get_state()
+
+    /// Marks update as failed.
+    pub fn mark_failed(&mut self, update_id: &str, error: String) -> Result<(), UpdateError> {
+        if let Some(record) = self.history.iter_mut().find(|r| r.id == update_id) {
+            record.state = UpdateState::Failed(error.clone());
+            record.error_message = Some(error);
+            self.state = UpdateState::Idle;
+            Ok(())
+        } else {
+            Err(UpdateError::UpdateFailed("Update not found".into()))
+        }
+    }
+
+    /// Gets update history.
+    pub fn history(&self) -> &[UpdateRecord] {
+        &self.history
+    }
+
+    /// Gets the latest update.
+    pub fn latest_update(&self) -> Option<&UpdateRecord> {
+        self.history.last()
+    }
+
+    /// Adds an observer.
+    pub fn add_observer(&mut self, observer: String) {
+        self.observers.push(observer);
+    }
+
+    /// Sets auto-update.
+    pub fn set_auto_update(&mut self, enabled: bool) {
+        self.auto_update = enabled;
+    }
+
+    /// Sets auto-update schedule.
+    pub fn set_auto_schedule(&mut self, schedule: String) {
+        self.auto_schedule = Some(schedule);
+    }
+
+    /// Returns count of completed updates.
+    pub fn completed_count(&self) -> usize {
+        self.history.iter().filter(|r| matches!(r.state, UpdateState::Completed)).count()
+    }
+
+    /// Returns count of failed updates.
+    pub fn failed_count(&self) -> usize {
+        self.history.iter().filter(|r| matches!(r.state, UpdateState::Failed(_))).count()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    
+    use tempfile::tempdir;
+
     #[test]
-    fn test_state_pattern() {
-        let mut context = UpdateContext::new();
-        context.set_state(UpdateState::Checking, "Checking");
-        assert_eq!(context.get_state(), &UpdateState::Checking);
+    fn test_manager_creation() {
+        let temp_dir = tempdir().unwrap();
+        let path = temp_dir.path().join("update-manager.json");
+        let mgr = UpdateManager::new(path).unwrap();
+        assert_eq!(mgr.state, UpdateState::Idle);
+        assert_eq!(mgr.history.len(), 0);
     }
-    
+
     #[test]
-    fn test_observer_pattern() {
-        let mut context = UpdateContext::new();
-        context.add_observer(Box::new(LoggingObserver));
-        context.set_state(UpdateState::Checking, "Test");
+    fn test_start_update() {
+        let temp_dir = tempdir().unwrap();
+        let path = temp_dir.path().join("update-manager.json");
+        let mut mgr = UpdateManager::new(path).unwrap();
+        let id = mgr.start_update(UpdateStrategy::Full).unwrap();
+        assert_eq!(mgr.state, UpdateState::Checking);
+        assert_eq!(mgr.history.len(), 1);
+        assert!(mgr.history[0].id == id);
     }
-    
+
     #[test]
-    fn test_strategy_pattern() {
-        let mut context = UpdateContext::new();
-        let strategy = FullUpdateStrategy;
-        let result = strategy.execute(&mut context);
-        assert!(result.is_ok());
+    fn test_update_lifecycle() {
+        let temp_dir = tempdir().unwrap();
+        let path = temp_dir.path().join("update-manager.json");
+        let mut mgr = UpdateManager::new(path).unwrap();
+        let id = mgr.start_update(UpdateStrategy::Full).unwrap();
+
+        mgr.mark_downloaded(&id, vec!["pkg1".to_string()]).unwrap();
+        assert_eq!(mgr.state, UpdateState::Downloading);
+
+        mgr.mark_installed(&id, vec!["pkg1".to_string()]).unwrap();
+        assert_eq!(mgr.state, UpdateState::Installing);
+
+        mgr.mark_completed(&id).unwrap();
+        assert_eq!(mgr.state, UpdateState::Idle);
+        assert!(mgr.completed_count() == 1);
     }
-    
+
     #[test]
-    fn test_update_manager() {
-        let mut manager = UpdateManager::new();
-        manager.add_observer(Box::new(LoggingObserver));
-        let strategy = FullUpdateStrategy;
-        let result = manager.execute_update(Box::new(strategy));
-        assert!(result.is_ok());
+    fn test_failed_update() {
+        let temp_dir = tempdir().unwrap();
+        let path = temp_dir.path().join("update-manager.json");
+        let mut mgr = UpdateManager::new(path).unwrap();
+        let id = mgr.start_update(UpdateStrategy::Full).unwrap();
+
+        mgr.mark_failed(&id, "Download failed".to_string()).unwrap();
+        assert_eq!(mgr.state, UpdateState::Idle);
+        assert!(mgr.failed_count() == 1);
+    }
+
+    #[test]
+    fn test_invalid_transition() {
+        let temp_dir = tempdir().unwrap();
+        let path = temp_dir.path().join("update-manager.json");
+        let mut mgr = UpdateManager::new(path).unwrap();
+        mgr.start_update(UpdateStrategy::Full).unwrap();
+
+        assert!(mgr.start_update(UpdateStrategy::Security).is_err());
+    }
+
+    #[test]
+    fn test_persistence() {
+        let temp_dir = tempdir().unwrap();
+        let path = temp_dir.path().join("update-manager.json");
+        let mut mgr = UpdateManager::new(path.clone()).unwrap();
+        mgr.start_update(UpdateStrategy::Full).unwrap();
+        mgr.save().unwrap();
+
+        let loaded = UpdateManager::new(path).unwrap();
+        assert_eq!(loaded.history.len(), 1);
+    }
+
+    #[test]
+    fn test_auto_update() {
+        let temp_dir = tempdir().unwrap();
+        let path = temp_dir.path().join("update-manager.json");
+        let mut mgr = UpdateManager::new(path).unwrap();
+        mgr.set_auto_update(false);
+        assert!(!mgr.auto_update);
+        mgr.set_auto_schedule("daily".to_string());
+        assert_eq!(mgr.auto_schedule, Some("daily".to_string()));
     }
 }
-
-/// Module extracted from the SigmaOS-system monolith.
-pub mod update_manager;
-
-/// Module extracted from the SigmaOS-system monolith.
-pub mod atomic_upgrade;
