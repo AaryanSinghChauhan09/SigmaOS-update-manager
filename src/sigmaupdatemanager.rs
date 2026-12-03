@@ -4,7 +4,6 @@
 //! system update management including security updates, package updates, and
 //! automatic update scheduling.
 
-
 extern crate alloc;
 use alloc::collections::BTreeMap;
 use alloc::string::String;

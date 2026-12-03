@@ -7,7 +7,6 @@
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use thiserror::Error;
@@ -110,7 +109,14 @@ impl UpdateManager {
             }
         }
 
-        Ok(Self { state, history, auto_update, auto_schedule, observers, state_path })
+        Ok(Self {
+            state,
+            history,
+            auto_update,
+            auto_schedule,
+            observers,
+            state_path,
+        })
     }
 
     /// Persists state to disk.
@@ -161,7 +167,11 @@ impl UpdateManager {
     }
 
     /// Marks packages as downloaded.
-    pub fn mark_downloaded(&mut self, update_id: &str, packages: Vec<String>) -> Result<(), UpdateError> {
+    pub fn mark_downloaded(
+        &mut self,
+        update_id: &str,
+        packages: Vec<String>,
+    ) -> Result<(), UpdateError> {
         if let Some(record) = self.history.iter_mut().find(|r| r.id == update_id) {
             record.packages_downloaded = packages;
             record.state = UpdateState::Downloading;
@@ -173,7 +183,11 @@ impl UpdateManager {
     }
 
     /// Marks packages as installed.
-    pub fn mark_installed(&mut self, update_id: &str, packages: Vec<String>) -> Result<(), UpdateError> {
+    pub fn mark_installed(
+        &mut self,
+        update_id: &str,
+        packages: Vec<String>,
+    ) -> Result<(), UpdateError> {
         if let Some(record) = self.history.iter_mut().find(|r| r.id == update_id) {
             record.packages_updated = packages;
             record.state = UpdateState::Installing;
@@ -235,12 +249,18 @@ impl UpdateManager {
 
     /// Returns count of completed updates.
     pub fn completed_count(&self) -> usize {
-        self.history.iter().filter(|r| matches!(r.state, UpdateState::Completed)).count()
+        self.history
+            .iter()
+            .filter(|r| matches!(r.state, UpdateState::Completed))
+            .count()
     }
 
     /// Returns count of failed updates.
     pub fn failed_count(&self) -> usize {
-        self.history.iter().filter(|r| matches!(r.state, UpdateState::Failed(_))).count()
+        self.history
+            .iter()
+            .filter(|r| matches!(r.state, UpdateState::Failed(_)))
+            .count()
     }
 }
 
@@ -332,3 +352,8 @@ mod tests {
         assert_eq!(mgr.auto_schedule, Some("daily".to_string()));
     }
 }
+
+// Additional engine modules
+pub mod atomic_upgrade;
+pub mod sigmaupdatemanager;
+pub mod update_manager;

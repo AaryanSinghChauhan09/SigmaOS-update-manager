@@ -1,4 +1,4 @@
-use sigmaos_update_manager::{UpdateManager, UpdateStrategy, UpdateState};
+use sigmaos_update_manager::{UpdateManager, UpdateStrategy};
 use std::path::PathBuf;
 use std::process;
 
@@ -55,12 +55,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 println!("  {} - {:?} - {:?}", r.id, r.strategy, r.state);
             }
         }
-        "latest" => {
-            match mgr.latest_update() {
-                Some(r) => println!("Latest: {} - {:?} - {:?}", r.id, r.strategy, r.state),
-                None => println!("No updates recorded"),
-            }
-        }
+        "latest" => match mgr.latest_update() {
+            Some(r) => println!("Latest: {} - {:?} - {:?}", r.id, r.strategy, r.state),
+            None => println!("No updates recorded"),
+        },
         "auto-update" => {
             let enabled = args.get(2).map(|s| s == "true").unwrap_or(true);
             mgr.set_auto_update(enabled);

@@ -16,7 +16,7 @@ pub enum UpdateLevel {
 }
 
 impl UpdateLevel {
-    pub fn from_str(s: &str) -> Option<Self> {
+    pub fn parse(s: &str) -> Option<Self> {
         match s.to_lowercase().as_str() {
             "safety" => Some(UpdateLevel::Safety),
             "recommended" => Some(UpdateLevel::Recommended),
@@ -47,7 +47,7 @@ pub enum UpdateCategory {
 }
 
 impl UpdateCategory {
-    pub fn from_str(s: &str) -> Option<Self> {
+    pub fn parse(s: &str) -> Option<Self> {
         match s.to_lowercase().as_str() {
             "kernel" => Some(UpdateCategory::Kernel),
             "security" => Some(UpdateCategory::Security),
@@ -304,10 +304,9 @@ impl UpdateManager {
 
     /// Install specific update
     pub fn install_update(&mut self, package_name: &str) -> Result<(), String> {
-        let update = self
-            .available_updates
-            .get(package_name)
-            .ok_or_else(|| format!("Update {} not found", package_name))?;
+        if !self.available_updates.contains_key(package_name) {
+            return Err(format!("Update {} not found", package_name));
+        }
 
         // Simulate installation
         self.installed_updates.push(package_name.to_string());
@@ -406,21 +405,18 @@ mod tests {
 
     #[test]
     fn test_update_level_from_str() {
-        assert_eq!(UpdateLevel::from_str("safety"), Some(UpdateLevel::Safety));
-        assert_eq!(
-            UpdateLevel::from_str("unstable"),
-            Some(UpdateLevel::Unstable)
-        );
+        assert_eq!(UpdateLevel::parse("safety"), Some(UpdateLevel::Safety));
+        assert_eq!(UpdateLevel::parse("unstable"), Some(UpdateLevel::Unstable));
     }
 
     #[test]
     fn test_update_category_from_str() {
         assert_eq!(
-            UpdateCategory::from_str("kernel"),
+            UpdateCategory::parse("kernel"),
             Some(UpdateCategory::Kernel)
         );
         assert_eq!(
-            UpdateCategory::from_str("security"),
+            UpdateCategory::parse("security"),
             Some(UpdateCategory::Security)
         );
     }
@@ -448,7 +444,7 @@ mod tests {
     fn test_check_updates() {
         let mut manager = UpdateManager::new();
         let updates = manager.check_updates();
-        assert!(updates.len() > 0);
+        assert!(!updates.is_empty());
     }
 
     #[test]

@@ -31,11 +31,10 @@ pub struct SystemGeneration {
 
 impl SystemGeneration {
     pub fn new(id: u32, description: &str, kernel_version: &str) -> Self {
-        use sigmaos_runtime_support::crypto::entropy;
         let mut hash = [0u8; 32];
         let mut pkgs_hash = [0u8; 32];
-        entropy::get_entropy_bytes(&mut hash);
-        entropy::get_entropy_bytes(&mut pkgs_hash);
+        fill_random(&mut hash);
+        fill_random(&mut pkgs_hash);
         Self {
             id,
             description: description.to_string(),
@@ -161,7 +160,7 @@ impl AtomicUpgradeManager {
     /// List all available generations, newest first.
     pub fn list_generations(&self) -> Vec<&SystemGeneration> {
         let mut gens: Vec<&SystemGeneration> = self.generations.values().collect();
-        gens.sort_by(|a, b| b.id.cmp(&a.id));
+        gens.sort_by_key(|g| std::cmp::Reverse(g.id));
         gens
     }
 
@@ -183,6 +182,32 @@ impl AtomicUpgradeManager {
                 self.generations.remove(id);
             }
         }
+    }
+}
+
+/// Fill a buffer with random bytes from `/dev/urandom`, falling back to a
+/// SplitMix64 stream seeded by time and address entropy when unavailable.
+fn fill_random(buf: &mut [u8]) {
+    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+        use std::io::Read;
+        if f.read_exact(buf).is_ok() {
+            return;
+        }
+    }
+    let mut state = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0x9E3779B97F4A7C15)
+        ^ (buf.as_ptr() as usize as u64);
+    for chunk in buf.chunks_mut(8) {
+        state = state.wrapping_add(0x9E3779B97F4A7C15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
+        z ^= z >> 31;
+        let bytes = z.to_le_bytes();
+        let n = chunk.len().min(8);
+        chunk[..n].copy_from_slice(&bytes[..n]);
     }
 }
 
