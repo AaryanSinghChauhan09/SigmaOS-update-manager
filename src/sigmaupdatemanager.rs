@@ -457,7 +457,7 @@ mod tests {
 
     #[test]
     fn test_global_instance() {
-        let _guard = GLOBAL_TEST_LOCK.lock().unwrap();
+        let _guard = GLOBAL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         init_sigmaupdatemanager();
 
         assert!(get_sigmaupdatemanager().is_some());
@@ -471,7 +471,7 @@ mod tests {
 
     #[test]
     fn test_convenience_add_update() {
-        let _guard = GLOBAL_TEST_LOCK.lock().unwrap();
+        let _guard = GLOBAL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         init_sigmaupdatemanager();
 
         let update = Update::new(
@@ -491,7 +491,7 @@ mod tests {
 
     #[test]
     fn test_convenience_install_update() {
-        let _guard = GLOBAL_TEST_LOCK.lock().unwrap();
+        let _guard = GLOBAL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         init_sigmaupdatemanager();
 
         let update = Update::new(
