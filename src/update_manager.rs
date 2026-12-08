@@ -207,60 +207,29 @@ impl UpdateManager {
         self.config.blacklist.retain(|p| p != package);
     }
 
-    /// Check for updates (simulated)
+    /// Check for updates by querying the system package manager.
+    ///
+    /// Runs `pacman -Qu` and parses `name old_version new_version` lines.
+    /// Returns an empty list when pacman is unavailable or no upgrades are
+    /// pending — never fabricates update entries. Security classification
+    /// cannot be determined from `pacman -Qu` output, so `is_security`
+    /// stays false.
     pub fn check_updates(&mut self) -> Vec<&UpdatePackage> {
         self.available_updates.clear();
 
-        // Simulate update discovery
-        let sample_updates = vec![
-            (
-                "linux-kernel",
-                "6.5.0",
-                "6.6.0",
-                UpdateLevel::Safety,
-                UpdateCategory::Kernel,
-            ),
-            (
-                "openssl",
-                "3.0.8",
-                "3.0.9",
-                UpdateLevel::Safety,
-                UpdateCategory::Security,
-            ),
-            (
-                "bash",
-                "5.1.0",
-                "5.2.0",
-                UpdateLevel::Recommended,
-                UpdateCategory::Bugfix,
-            ),
-            (
-                "firefox",
-                "120.0",
-                "121.0",
-                UpdateLevel::Feature,
-                UpdateCategory::Feature,
-            ),
-            (
-                "libssl",
-                "1.1.1",
-                "3.0.9",
-                UpdateLevel::Recommended,
-                UpdateCategory::Dependency,
-            ),
-        ];
-
-        for (name, old, new, level, category) in sample_updates {
-            if !self.config.blacklist.contains(&name.to_string()) {
-                let update = UpdatePackage::new(
-                    name.to_string(),
-                    old.to_string(),
-                    new.to_string(),
-                    level,
-                    category,
-                );
-                self.available_updates.insert(name.to_string(), update);
+        for (name, old, new) in query_upgradable_packages() {
+            if self.config.blacklist.iter().any(|b| b == &name) {
+                continue;
             }
+            let is_kernel =
+                name == "linux" || name.starts_with("linux-") || name.contains("kernel");
+            let (level, category) = if is_kernel {
+                (UpdateLevel::Safety, UpdateCategory::Kernel)
+            } else {
+                (UpdateLevel::Recommended, UpdateCategory::Bugfix)
+            };
+            let update = UpdatePackage::new(name.clone(), old, new, level, category);
+            self.available_updates.insert(name, update);
         }
 
         self.update_count = self.available_updates.len() as u32;
@@ -302,13 +271,24 @@ impl UpdateManager {
             .collect()
     }
 
-    /// Install specific update
+    /// Install a specific pending update via `pacman -S --needed`.
+    ///
+    /// Returns `Err` when the package is not in the pending-updates set,
+    /// pacman is unavailable, or the install exits non-zero. The package
+    /// is only recorded as installed on success.
     pub fn install_update(&mut self, package_name: &str) -> Result<(), String> {
         if !self.available_updates.contains_key(package_name) {
             return Err(format!("Update {} not found", package_name));
         }
 
-        // Simulate installation
+        let status = std::process::Command::new("pacman")
+            .args(["-S", "--noconfirm", "--needed", package_name])
+            .status()
+            .map_err(|e| format!("pacman not available: {e}"))?;
+        if !status.success() {
+            return Err(format!("pacman failed for {}", package_name));
+        }
+
         self.installed_updates.push(package_name.to_string());
         self.available_updates.remove(package_name);
 
@@ -385,6 +365,30 @@ impl Default for UpdateManager {
     }
 }
 
+/// Query upgradable packages from pacman.
+///
+/// Runs `pacman -Qu` and parses `name old_version new_version` lines.
+/// Returns an empty vec when pacman is missing, fails, or reports no
+/// pending upgrades.
+fn query_upgradable_packages() -> Vec<(String, String, String)> {
+    let output = match std::process::Command::new("pacman").arg("-Qu").output() {
+        Ok(o) if o.status.success() => o,
+        _ => return Vec::new(),
+    };
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            match (parts.next(), parts.next(), parts.next()) {
+                (Some(name), Some(old), Some(new)) => {
+                    Some((name.to_string(), old.to_string(), new.to_string()))
+                }
+                _ => None,
+            }
+        })
+        .collect()
+}
+
 /// Update statistics
 #[derive(Debug, Clone)]
 pub struct UpdateStatistics {
@@ -441,25 +445,40 @@ mod tests {
     }
 
     #[test]
-    fn test_check_updates() {
+    fn test_check_updates_consistent() {
+        // Result depends on the host's pacman state; whatever is returned
+        // must be internally consistent and respect the blacklist.
         let mut manager = UpdateManager::new();
-        let updates = manager.check_updates();
-        assert!(!updates.is_empty());
+        let n = manager.check_updates().len();
+        for u in &manager.get_updates() {
+            assert!(!u.name.is_empty());
+            assert_ne!(u.old_version, u.new_version);
+        }
+        assert_eq!(manager.get_updates().len(), n);
     }
 
     #[test]
-    fn test_install_update() {
+    fn test_blacklist_excludes_updates() {
         let mut manager = UpdateManager::new();
         manager.check_updates();
-        assert!(manager.install_update("linux-kernel").is_ok());
+        let names: Vec<String> = manager
+            .get_updates()
+            .iter()
+            .map(|u| u.name.clone())
+            .collect();
+        if let Some(first) = names.first() {
+            manager.add_blacklist(first.clone());
+            manager.check_updates();
+            assert!(!manager.get_updates().iter().any(|u| u.name == *first));
+        }
     }
 
     #[test]
-    fn test_install_safety_updates() {
+    fn test_install_update_unknown_package_fails() {
         let mut manager = UpdateManager::new();
-        manager.check_updates();
-        let count = manager.install_safety_updates();
-        assert!(count > 0);
+        assert!(manager
+            .install_update("definitely-not-a-real-pkg-xyz")
+            .is_err());
     }
 
     #[test]
@@ -476,6 +495,6 @@ mod tests {
         let mut manager = UpdateManager::new();
         manager.check_updates();
         let stats = manager.get_statistics();
-        assert!(stats.total_updates > 0);
+        assert_eq!(stats.total_updates, manager.get_updates().len());
     }
 }
