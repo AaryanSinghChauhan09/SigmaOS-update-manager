@@ -207,13 +207,13 @@ impl UpdateManager {
         self.config.blacklist.retain(|p| p != package);
     }
 
-    /// Check for updates by querying the system package manager.
+    /// Check for updates via checkupdates/pacman -Qu.
     ///
-    /// Runs `pacman -Qu` and parses `name old_version new_version` lines.
-    /// Returns an empty list when pacman is unavailable or no upgrades are
-    /// pending — never fabricates update entries. Security classification
-    /// cannot be determined from `pacman -Qu` output, so `is_security`
-    /// stays false.
+    /// Parses `name old_version -> new_version` lines. Returns an
+    /// empty list when no backend is available or no upgrades are
+    /// pending — never fabricates update entries. Security
+    /// classification cannot be determined from upgrade listings, so
+    /// `is_security` stays false.
     pub fn check_updates(&mut self) -> Vec<&UpdatePackage> {
         self.available_updates.clear();
 
@@ -295,7 +295,7 @@ impl UpdateManager {
         Ok(())
     }
 
-    /// Install all safety updates
+    /// Install all safety updates; returns the number that succeeded.
     pub fn install_safety_updates(&mut self) -> usize {
         let safety_names: Vec<String> = self
             .available_updates
@@ -304,15 +304,13 @@ impl UpdateManager {
             .map(|u| u.name.clone())
             .collect();
 
-        let count = safety_names.len();
-        for name in safety_names {
-            let _ = self.install_update(&name);
-        }
-
-        count
+        safety_names
+            .iter()
+            .filter(|name| self.install_update(name).is_ok())
+            .count()
     }
 
-    /// Install all security updates
+    /// Install all security updates; returns the number that succeeded.
     pub fn install_security_updates(&mut self) -> usize {
         let security_names: Vec<String> = self
             .available_updates
@@ -321,24 +319,20 @@ impl UpdateManager {
             .map(|u| u.name.clone())
             .collect();
 
-        let count = security_names.len();
-        for name in security_names {
-            let _ = self.install_update(&name);
-        }
-
-        count
+        security_names
+            .iter()
+            .filter(|name| self.install_update(name).is_ok())
+            .count()
     }
 
-    /// Install all updates
+    /// Install all updates; returns the number that succeeded.
     pub fn install_all_updates(&mut self) -> usize {
         let all_names: Vec<String> = self.available_updates.keys().cloned().collect();
 
-        let count = all_names.len();
-        for name in all_names {
-            let _ = self.install_update(&name);
-        }
-
-        count
+        all_names
+            .iter()
+            .filter(|name| self.install_update(name).is_ok())
+            .count()
     }
 
     /// Get statistics
@@ -365,28 +359,45 @@ impl Default for UpdateManager {
     }
 }
 
-/// Query upgradable packages from pacman.
+/// Parse one upgradable line: `name old_version -> new_version`
+/// (checkupdates / `pacman -Qu` format).
+fn parse_upgrade_line(line: &str) -> Option<(String, String, String)> {
+    let (left, right) = line.split_once(" -> ")?;
+    let mut toks = left.split_whitespace();
+    let name = toks.next()?;
+    let old = toks.next()?;
+    Some((name.to_string(), old.to_string(), right.trim().to_string()))
+}
+
+/// Query upgradable packages.
 ///
-/// Runs `pacman -Qu` and parses `name old_version new_version` lines.
-/// Returns an empty vec when pacman is missing, fails, or reports no
-/// pending upgrades.
+/// Tries `checkupdates` (pacman-contrib) first, then `pacman -Qu`,
+/// then `pacman checkupdates` (SigmaOS pacman bridge subcommand).
+/// All emit `name old -> new` per line. Returns the first backend
+/// that yields parsed rows; empty when nothing is upgradable or no
+/// supported backend exists.
 fn query_upgradable_packages() -> Vec<(String, String, String)> {
-    let output = match std::process::Command::new("pacman").arg("-Qu").output() {
-        Ok(o) if o.status.success() => o,
-        _ => return Vec::new(),
-    };
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter_map(|line| {
-            let mut parts = line.split_whitespace();
-            match (parts.next(), parts.next(), parts.next()) {
-                (Some(name), Some(old), Some(new)) => {
-                    Some((name.to_string(), old.to_string(), new.to_string()))
-                }
-                _ => None,
-            }
-        })
-        .collect()
+    const BACKENDS: &[(&str, &[&str])] = &[
+        ("checkupdates", &[]),
+        ("pacman", &["-Qu"]),
+        ("pacman", &["checkupdates"]),
+    ];
+    for (bin, args) in BACKENDS {
+        let Ok(o) = std::process::Command::new(bin).args(*args).output() else {
+            continue;
+        };
+        if !o.status.success() {
+            continue;
+        }
+        let rows: Vec<_> = String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .filter_map(parse_upgrade_line)
+            .collect();
+        if !rows.is_empty() {
+            return rows;
+        }
+    }
+    Vec::new()
 }
 
 /// Update statistics
@@ -406,6 +417,21 @@ pub struct UpdateStatistics {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_parse_upgrade_line_arrow_format() {
+        // checkupdates / pacman -Qu emit `name old -> new`
+        assert_eq!(
+            parse_upgrade_line("linux 6.1-1 -> 6.2-1"),
+            Some(("linux".into(), "6.1-1".into(), "6.2-1".into()))
+        );
+        assert_eq!(
+            parse_upgrade_line("foo 1:2.0-1 [installed] -> 1:2.1-1"),
+            Some(("foo".into(), "1:2.0-1".into(), "1:2.1-1".into()))
+        );
+        assert_eq!(parse_upgrade_line("not a update line"), None);
+        assert_eq!(parse_upgrade_line(""), None);
+    }
 
     #[test]
     fn test_update_level_from_str() {
