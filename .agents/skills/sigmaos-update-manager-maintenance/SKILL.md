@@ -1,6 +1,6 @@
 ---
 name: sigmaos-update-manager-maintenance
-description: Maintain SigmaOS-update-manager (system): System update orchestration
+description: "Maintain SigmaOS-update-manager (system): System update orchestration"
 ---
 
 # SigmaOS-update-manager Maintenance & Parity Skill
