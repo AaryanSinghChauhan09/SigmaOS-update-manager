@@ -7,3 +7,6 @@ category = "system"
 provides = ["update-orchestration", "auto-update", "rollback"]
 depends = []
 entrypoint = "sigmaos-update-manager"
+
+[maturity]
+status = "implemented"
