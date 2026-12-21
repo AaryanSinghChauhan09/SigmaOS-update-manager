@@ -26,5 +26,5 @@ sigmaos-update-manager path                       Show state path
 ## See Also
 
 - [SigmaOS-package-manager](https://github.com/AaryanSinghChauhan09/SigmaOS-package-manager)
-- [SigmaOS-system-update](https://github.com/AaryanSinghChauhan09/SigmaOS-system-update)
+- [SigmaOS-system-update](https://github.com/AaryanSinghChauhan09/SigmaOS-update)
 - [SigmaOS-rollback](https://github.com/AaryanSinghChauhan09/SigmaOS-rollback)
