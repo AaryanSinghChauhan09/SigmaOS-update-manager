@@ -72,3 +72,13 @@ SigmaOS ships two base tracks (Arch pacman / Debian trixie apt). This component'
       the SigmaOS update server; keep one UX across tracks.
 - [ ] Point-release cadence: consume `SigmaOS-pkgs-deb` overlay repo
       (`trixie-sigmaos`) as the SigmaOS payload source.
+
+<!-- sigmaos-whats-next:begin -->
+
+## What's next
+
+- **Declared maturity:** `implemented`
+- Harden edge cases, extend differential tests against the reference behavior, and wire the component into the ISO image / dependent suites.
+- Agent entry points: `AGENTS.md` (rules), `STATUS.md` (current state + fleet connections), `COMPONENT.toml` (contract), `wiki/` (full docs).
+
+<!-- sigmaos-whats-next:end -->
