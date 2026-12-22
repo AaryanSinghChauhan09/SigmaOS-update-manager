@@ -8,5 +8,9 @@ provides = ["update-orchestration", "auto-update", "rollback"]
 depends = []
 entrypoint = "sigmaos-update-manager"
 
+[contract]
+provides = []
+depends_on = ["SigmaOS-system"]
+
 [maturity]
 status = "implemented"
