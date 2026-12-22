@@ -25,6 +25,6 @@ sigmaos-update-manager path                       Show state path
 
 ## See Also
 
-- [SigmaOS-package-manager](https://github.com/AaryanSinghChauhan09/SigmaOS-package-manager)
-- [SigmaOS-system-update](https://github.com/AaryanSinghChauhan09/SigmaOS-update)
-- [SigmaOS-rollback](https://github.com/AaryanSinghChauhan09/SigmaOS-rollback)
+- [SigmaOS-package-manager](https://github.com/AaryanSinghChauhan09/SigmaOS-package-manager) — Package backend API with pacman and Debian-compatible APT adapters and a transaction engine.
+- [SigmaOS-update](https://github.com/AaryanSinghChauhan09/SigmaOS-update) — Update notifier & apply (apt backend) — Update notifier & apply (apt backend)
+- [SigmaOS-rollback](https://github.com/AaryanSinghChauhan09/SigmaOS-rollback) — System rollback: BTRFS snapshot management, pre-update snapshots, restore on failure
