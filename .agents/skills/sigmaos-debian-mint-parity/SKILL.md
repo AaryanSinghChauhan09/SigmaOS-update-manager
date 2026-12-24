@@ -11,7 +11,7 @@ Apply this skill when aligning `SigmaOS-update-manager` (`CLI Utilities, Coreuti
 
 - **Debian Benchmark:** Debian `coreutils` / `util-linux` / `debianutils` POSIX/SUSv4 flag, exit-code, and manpage discipline
 - **Linux Mint Benchmark:** Linux Mint clear human-readable diagnostics, `--help`/`--json` consistency, and safe defaults
-- **Contract:** `provides`: none · `depends_on`: `SigmaOS-system`
+- **Contract:** `provides`: `update-orchestration`, `auto-update`, `rollback` · `depends_on`: `SigmaOS-system`
 
 ## 2. Packaging, FHS & Identity Rules
 
